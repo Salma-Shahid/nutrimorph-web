@@ -23,8 +23,27 @@ import {
   LogIn,
   LogOut,
   X,
+  Menu,
   Loader2,
 } from "lucide-react";
+
+// Header links, shared by the desktop nav and the mobile (burger) menu.
+const NAV_LINKS: {
+  href: string;
+  label: string;
+  icon?: typeof Mail;
+  danger?: boolean;
+}[] = [
+  { href: "#how-it-works", label: "How It Works" },
+  { href: "#features", label: "Features" },
+  { href: "#testimonials", label: "Reviews" },
+  { href: "#faq", label: "FAQ" },
+  { href: "#pricing", label: "Plans" },
+  { href: "/blog", label: "Blog" },
+  { href: "/contact", label: "Support", icon: Mail },
+  { href: "/privacy-policy", label: "Privacy" },
+  { href: "/delete-account", label: "Delete Account", icon: ShieldAlert, danger: true },
+];
 
 interface PlayStoreReview {
   _id: string;
@@ -114,6 +133,7 @@ export default function Home() {
   const [userId, setUserId] = useState("");
   const [planActionLoading, setPlanActionLoading] = useState(false);
   const [billingProvider, setBillingProvider] = useState<string | null>(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isYearly, setIsYearly] = useState(false);
   const [showSubModal, setShowSubModal] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
@@ -708,62 +728,20 @@ export default function Home() {
           </Link>
 
           <nav className="hidden lg:flex items-center space-x-4 text-xs text-slate-300 font-medium shrink-0">
-            <Link
-              href="#how-it-works"
-              className="hover:text-emerald-400 transition whitespace-nowrap"
-            >
-              How It Works
-            </Link>
-            <Link
-              href="#features"
-              className="hover:text-emerald-400 transition whitespace-nowrap"
-            >
-              Features
-            </Link>
-            <Link
-              href="#testimonials"
-              className="hover:text-emerald-400 transition whitespace-nowrap"
-            >
-              Reviews
-            </Link>
-            <Link
-              href="#faq"
-              className="hover:text-emerald-400 transition whitespace-nowrap"
-            >
-              FAQ
-            </Link>
-            <Link
-              href="#pricing"
-              className="hover:text-emerald-400 transition whitespace-nowrap"
-            >
-              Plans
-            </Link>
-            <Link
-              href="/blog"
-              className="hover:text-emerald-400 transition whitespace-nowrap"
-            >
-              Blog
-            </Link>
-            <Link
-              href="/contact"
-              className="hover:text-emerald-400 transition flex items-center space-x-1 whitespace-nowrap"
-            >
-              <Mail className="w-3.5 h-3.5" />
-              <span>Support</span>
-            </Link>
-            <Link
-              href="/privacy-policy"
-              className="hover:text-emerald-400 transition whitespace-nowrap"
-            >
-              Privacy
-            </Link>
-            <Link
-              href="/delete-account"
-              className="text-red-400 hover:text-red-300 transition flex items-center space-x-1 whitespace-nowrap"
-            >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>Delete Account</span>
-            </Link>
+            {NAV_LINKS.map(({ href, label, icon: Icon, danger }) => (
+              <Link
+                key={href}
+                href={href}
+                className={`${
+                  danger
+                    ? "text-red-400 hover:text-red-300"
+                    : "hover:text-emerald-400"
+                } transition flex items-center space-x-1 whitespace-nowrap`}
+              >
+                {Icon ? <Icon className="w-3.5 h-3.5" /> : null}
+                <span>{label}</span>
+              </Link>
+            ))}
           </nav>
 
           <div className="flex items-center space-x-2 shrink-0">
@@ -803,8 +781,47 @@ export default function Home() {
                 <span>Login</span>
               </button>
             )}
+
+            {/* Mobile / tablet menu toggle (below lg, where the nav is hidden) */}
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((open) => !open)}
+              aria-label={mobileNavOpen ? "Close menu" : "Open menu"}
+              aria-expanded={mobileNavOpen}
+              aria-controls="mobile-nav"
+              className="lg:hidden p-1.5 rounded-lg text-slate-300 hover:text-emerald-400 hover:bg-slate-800 transition"
+            >
+              {mobileNavOpen ? (
+                <X className="w-5 h-5" />
+              ) : (
+                <Menu className="w-5 h-5" />
+              )}
+            </button>
           </div>
         </div>
+
+        {mobileNavOpen && (
+          <nav
+            id="mobile-nav"
+            className="lg:hidden border-t border-slate-800 bg-slate-900/95 px-4 sm:px-6 py-3 flex flex-col gap-1 text-sm font-medium text-slate-300"
+          >
+            {NAV_LINKS.map(({ href, label, icon: Icon, danger }) => (
+              <Link
+                key={href}
+                href={href}
+                onClick={() => setMobileNavOpen(false)}
+                className={`${
+                  danger
+                    ? "text-red-400 hover:text-red-300"
+                    : "hover:text-emerald-400"
+                } flex items-center space-x-2 px-2 py-2 rounded-lg hover:bg-slate-800/60 transition`}
+              >
+                {Icon ? <Icon className="w-4 h-4" /> : null}
+                <span>{label}</span>
+              </Link>
+            ))}
+          </nav>
+        )}
       </header>
 
       {/* Hero Section */}
