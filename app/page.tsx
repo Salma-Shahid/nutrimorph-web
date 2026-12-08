@@ -1,6 +1,11 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, {
+  useState,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { initializePaddle, type Paddle } from "@paddle/paddle-js";
@@ -52,6 +57,10 @@ interface PlayStoreReview {
   rating?: number;
   updatedAt?: string;
 }
+
+// No-op subscription for useSyncExternalStore: the value only changes
+// between server/hydration render and client render.
+const subscribeNoop = () => () => {};
 
 // Parses JSON without throwing on empty/HTML error pages (e.g. a cold-start 504).
 const readJson = async (response: Response) => {
@@ -138,18 +147,24 @@ export default function Home() {
   const [showSubModal, setShowSubModal] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<string>("");
-  const [email, setEmail] = useState(() => {
-    if (typeof window !== "undefined") {
-      return localStorage.getItem("userEmail") || "";
-    }
-    return "";
-  });
-  const [currentPlan, setCurrentPlan] = useState(() => {
-    if (typeof window !== "undefined") {
-      return localStorage.getItem("userPlan") || "Free";
-    }
-    return "Free";
-  });
+  // Hydration-safe auth state (avoids React error #418). `authHydrated` is
+  // false while React hydrates the server HTML and true right after, so the
+  // first client render matches SSR (signed out). Until a value is set
+  // explicitly (login, logout, /api/auth/me), it falls back to the cached
+  // value in localStorage, which is read only after hydration.
+  const authHydrated = useSyncExternalStore(
+    subscribeNoop,
+    () => true,
+    () => false,
+  );
+  const readCached = (key: string) =>
+    authHydrated ? localStorage.getItem(key) : null;
+  const [emailState, setEmail] = useState<string | null>(null);
+  const [planState, setCurrentPlan] = useState<string | null>(null);
+  const [loggedInState, setIsLoggedIn] = useState<boolean | null>(null);
+  const email = emailState ?? (readCached("userEmail") || "");
+  const currentPlan = planState ?? (readCached("userPlan") || "Free");
+  const isLoggedIn = loggedInState ?? !!readCached("token");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [loginLoading, setLoginLoading] = useState(false);
@@ -228,10 +243,12 @@ export default function Home() {
     let active = true;
     const fetchReviews = async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/reviews`, {
-          cache: "no-store",
-        });
-        const result = await response.json();
+        const response = await fetchWithTimeout(
+          `${API_BASE_URL}/api/reviews`,
+          { cache: "no-store" },
+          10000,
+        );
+        const result = await readJson(response);
         if (!response.ok) {
           throw new Error(
             result?.message || "Could not load Play Store reviews.",
@@ -255,25 +272,27 @@ export default function Home() {
     };
   }, []);
 
-  const [isLoggedIn, setIsLoggedIn] = useState(() => {
-    if (typeof window !== "undefined") {
-      return !!localStorage.getItem("token");
-    }
-    return false;
-  });
-
   useEffect(() => {
+    // Warn once per outage instead of on every 15s retry.
+    let warnedOffline = false;
     const fetchUserProfile = async () => {
       const token = localStorage.getItem("token");
       if (!token) return;
+      // Offline: keep the cached plan; the "online" listener retries.
+      if (!navigator.onLine) return;
 
       try {
-        const res = await fetch(`${API_BASE_URL}/api/auth/me`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
+        const res = await fetchWithTimeout(
+          `${API_BASE_URL}/api/auth/me`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+            cache: "no-store",
           },
-          cache: "no-store",
-        });
+          10000,
+        );
+        warnedOffline = false;
 
         if (res.status === 401 || res.status === 403) {
           // Expired/deactivated session: show the signed-out state.
@@ -303,7 +322,15 @@ export default function Home() {
           }
         }
       } catch (err) {
-        console.error("Failed to fetch user subscription status", err);
+        // Network/DNS failure or timeout: transient. Keep the cached session
+        // and plan; only a 401/403 response signs the user out.
+        if (!warnedOffline) {
+          warnedOffline = true;
+          console.warn(
+            "Could not refresh subscription status; keeping cached plan.",
+            err instanceof Error ? err.message : err,
+          );
+        }
       }
     };
 
@@ -315,13 +342,18 @@ export default function Home() {
         fetchUserProfile();
       }
     };
+    const refreshOnReconnect = () => {
+      if (isLoggedIn) fetchUserProfile();
+    };
     const refreshInterval = window.setInterval(() => {
       if (isLoggedIn) fetchUserProfile();
     }, 15000);
     document.addEventListener("visibilitychange", refreshVisibleProfile);
+    window.addEventListener("online", refreshOnReconnect);
     return () => {
       window.clearInterval(refreshInterval);
       document.removeEventListener("visibilitychange", refreshVisibleProfile);
+      window.removeEventListener("online", refreshOnReconnect);
     };
   }, [isLoggedIn]);
 
@@ -344,7 +376,7 @@ export default function Home() {
           method: "POST",
           headers: { Authorization: `Bearer ${token}` },
         }).catch(() => null);
-        const response = await fetch(`${API_BASE_URL}/api/auth/me`, {
+        const response = await fetchWithTimeout(`${API_BASE_URL}/api/auth/me`, {
           headers: { Authorization: `Bearer ${token}` },
           cache: "no-store",
         });
@@ -713,7 +745,7 @@ export default function Home() {
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between">
       {/* Header / Navbar */}
       <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-2 sm:gap-4">
           <Link href="/" className="flex items-center space-x-2 shrink-0">
             <Image
               src="/logo.png"
@@ -722,7 +754,8 @@ export default function Home() {
               height={36}
               className="w-9 h-9 object-contain rounded-lg"
             />
-            <span className="text-lg font-bold tracking-tight text-white">
+            {/* Wordmark hidden on very narrow phones to keep the header on one row */}
+            <span className="hidden min-[400px]:inline text-lg font-bold tracking-tight text-white">
               Nutri<span className="text-emerald-400">Morph</span>
             </span>
           </Link>
@@ -744,16 +777,26 @@ export default function Home() {
             ))}
           </nav>
 
-          <div className="flex items-center space-x-2 shrink-0">
-            {isLoggedIn ? (
-              <div className="flex items-center space-x-2">
-                <div className="flex items-center space-x-1.5 bg-slate-950/80 border border-slate-800 px-2.5 py-1 rounded-xl text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            {!authHydrated ? (
+              // Same size as the Login button, until the cached session loads.
+              <div
+                aria-hidden="true"
+                className="h-7 w-16 rounded-xl bg-slate-800/60 animate-pulse shrink-0"
+              />
+            ) : isLoggedIn ? (
+              <div className="flex items-center gap-2 min-w-0">
+                <div
+                  title={email || undefined}
+                  className="flex items-center space-x-1.5 min-w-0 bg-slate-950/80 border border-slate-800 px-2.5 py-1 rounded-xl text-xs"
+                >
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
-                  <span className="text-slate-300 font-medium truncate max-w-28 sm:max-w-36">
+                  {/* Email is shown in the burger menu on phones */}
+                  <span className="hidden sm:inline text-slate-300 font-medium truncate max-w-36">
                     {email || "User"}
                   </span>
                   <span
-                    className={`px-1.5 py-0.5 text-[9px] font-bold rounded-full uppercase tracking-wider ${
+                    className={`shrink-0 px-1.5 py-0.5 text-[9px] font-bold rounded-full uppercase tracking-wider ${
                       currentPlan.toLowerCase().includes("pro")
                         ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
                         : "bg-slate-800 text-slate-400 border border-slate-700"
@@ -766,7 +809,8 @@ export default function Home() {
                 {/* Logout action */}
                 <button
                   onClick={handleLogout}
-                  className="bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 px-2.5 py-1 rounded-xl transition flex items-center space-x-1 text-xs font-semibold"
+                  aria-label="Logout"
+                  className="shrink-0 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 px-2.5 py-1 rounded-xl transition flex items-center space-x-1 text-xs font-semibold"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Logout</span>
@@ -775,7 +819,7 @@ export default function Home() {
             ) : (
               <button
                 onClick={() => setShowLoginModal(true)}
-                className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-3.5 py-1.5 rounded-xl transition flex items-center space-x-1 text-xs"
+                className="shrink-0 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-3.5 py-1.5 rounded-xl transition flex items-center space-x-1 text-xs"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>Login</span>
@@ -789,7 +833,7 @@ export default function Home() {
               aria-label={mobileNavOpen ? "Close menu" : "Open menu"}
               aria-expanded={mobileNavOpen}
               aria-controls="mobile-nav"
-              className="lg:hidden p-1.5 rounded-lg text-slate-300 hover:text-emerald-400 hover:bg-slate-800 transition"
+              className="lg:hidden shrink-0 p-1.5 rounded-lg text-slate-300 hover:text-emerald-400 hover:bg-slate-800 transition"
             >
               {mobileNavOpen ? (
                 <X className="w-5 h-5" />
@@ -805,6 +849,11 @@ export default function Home() {
             id="mobile-nav"
             className="lg:hidden border-t border-slate-800 bg-slate-900/95 px-4 sm:px-6 py-3 flex flex-col gap-1 text-sm font-medium text-slate-300"
           >
+            {authHydrated && isLoggedIn && email ? (
+              <p className="sm:hidden px-2 pb-2 mb-1 border-b border-slate-800 text-xs text-slate-400 truncate">
+                Signed in as <span className="text-slate-200">{email}</span>
+              </p>
+            ) : null}
             {NAV_LINKS.map(({ href, label, icon: Icon, danger }) => (
               <Link
                 key={href}

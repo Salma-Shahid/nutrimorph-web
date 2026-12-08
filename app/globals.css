@@ -19,6 +19,13 @@
   }
 }
 
+/* Safety net against sideways page scroll on small phones. `clip` (not
+   `hidden`) keeps the sticky header working. */
+html,
+body {
+  overflow-x: clip;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
